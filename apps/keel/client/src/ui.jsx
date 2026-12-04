@@ -1,7 +1,7 @@
 import { Children, Fragment, isValidElement, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { Collapsible, Dialog, Toggle as RxToggle, VisuallyHidden } from 'radix-ui';
-import { AlertDialog, Button, Checkbox as RtCheckbox, Select as RtSelect, Theme, Tooltip as RtTooltip } from '@radix-ui/themes';
+import { AlertDialog, Button, Checkbox as RtCheckbox, RadioGroup as RtRadioGroup, Select as RtSelect, Theme, Tooltip as RtTooltip } from '@radix-ui/themes';
 import { initials, VOTES } from './format.js';
 import { t, tx } from './i18n.js';
 import { useApp } from './context.js';
