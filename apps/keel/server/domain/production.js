@@ -1,5 +1,6 @@
 // Turns monitor readings plus deployment history into what a lead needs to
 // know about production: is it up, is it healthy, did the last deploy hurt it.
+import { noteFor } from './probe.js';
 
 const HOUR = 3_600_000;
 const pct = (x) => `${(x * 100).toFixed(x < 0.1 ? 1 : 0)}%`;
@@ -176,10 +177,11 @@ export function evaluateMonitor(m, markers = [], now = Date.now(), running = nul
     // counts after 3 polls in a row, as the platform contract asks.
     const envelope = last.platform?.status || null;
     const platformSite = !!m.platform;
-    const downAfter = platformSite ? 3 : 2;
+    const downAfter = m.probe?.alertAfter ?? (platformSite ? 3 : 2);
     const reason = last.error || 'no response';
     if (envelope === 'down' || (!last.ok && m.consecutiveFailures >= downAfter)) {
-      issues.push({ code: 'down', severity: 'high', text: `Down for ${ago(now - Date.parse(m.downSince || last.at))}: ${reason}` });
+      const note = noteFor(m.probe, m.url);
+      issues.push({ code: 'down', severity: 'high', text: `Down for ${ago(now - Date.parse(m.downSince || last.at))}: ${reason}${note ? `. When it fires: ${note}` : ''}` });
     } else if (!last.ok) {
       issues.push({ code: 'check-failed', severity: platformSite ? 'low' : 'medium', text: `Last check failed: ${reason}` });
     } else if (envelope === 'degraded') {

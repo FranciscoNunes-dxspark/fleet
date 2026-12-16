@@ -5,9 +5,9 @@ import { Chip, Loading, Section } from '../ui.jsx';
 import { t, tx } from '../i18n.js';
 import { useProjectLabel } from '../orgs.js';
 import { Button, TextField } from '@radix-ui/themes';
-import { Select } from '../ui.jsx';
+import { Checkbox, Select } from '../ui.jsx';
 
-const blank = () => ({ key: Math.random(), id: null, name: '', url: '', appInsightsAppId: '', apiKey: undefined, hasApiKey: false, link: null, projectId: null, latencyWarnMs: 2000, totalsKey: undefined, hasTotalsKey: false, totalsEvery: 24, totalsSeason: 'current' });
+const blank = () => ({ key: Math.random(), id: null, name: '', url: '', appInsightsAppId: '', apiKey: undefined, hasApiKey: false, link: null, projectId: null, latencyWarnMs: 2000, probe: null, totalsKey: undefined, hasTotalsKey: false, totalsEvery: 24, totalsSeason: 'current' });
 const EVERY = [1, 6, 12, 24];
 // What counts as a change: everything but the row's local key.
 const snapshot = (rows) => JSON.stringify((rows || []).map(({ key, ...rest }) => rest));
@@ -52,6 +52,8 @@ export default function ProductionSettings() {
   }
 
   const set = (key, patch) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const setProbe = (r, patch) => set(r.key, { probe: { ...r.probe, ...patch } });
+  const setServedBy = (r, patch) => setProbe(r, { servedBy: { ...r.probe.servedBy, ...patch } });
   const dirty = snapshot(rows) !== baseline;
   // Who sees a monitor: the people who track its project (everyone when it has none).
   const projects = [...(settings?.projects || [])].sort((a, b) => a.name.localeCompare(b.name));
@@ -80,7 +82,7 @@ export default function ProductionSettings() {
     try {
       const saved = await api('/production/monitors', {
         method: 'PUT',
-        body: { monitors: rows.map(({ id, name, url, appInsightsAppId, apiKey, link, projectId, latencyWarnMs, totalsKey, totalsEvery, totalsSeason }) => ({ id, name, url, appInsightsAppId, apiKey, link, projectId, latencyWarnMs, totalsKey, totalsEvery, totalsSeason })) },
+        body: { monitors: rows.map(({ id, name, url, appInsightsAppId, apiKey, link, projectId, latencyWarnMs, probe, totalsKey, totalsEvery, totalsSeason }) => ({ id, name, url, appInsightsAppId, apiKey, link, projectId, latencyWarnMs, probe, totalsKey, totalsEvery, totalsSeason })) },
       });
       const fresh = saved.map((m) => ({ ...m, key: m.id, apiKey: undefined, totalsKey: undefined }));
       setRows(fresh);
@@ -98,7 +100,7 @@ export default function ProductionSettings() {
   const test = async (r) => {
     setTests((ts) => ({ ...ts, [r.key]: { running: true } }));
     try {
-      const res = await api('/production/test', { method: 'POST', body: { id: r.id, url: r.url, appInsightsAppId: r.appInsightsAppId, apiKey: r.apiKey } });
+      const res = await api('/production/test', { method: 'POST', body: { id: r.id, url: r.url, appInsightsAppId: r.appInsightsAppId, apiKey: r.apiKey, probe: r.probe } });
       setTests((ts) => ({ ...ts, [r.key]: res }));
     } catch (e) {
       setTests((ts) => ({ ...ts, [r.key]: { error: e.message } }));
@@ -158,6 +160,19 @@ export default function ProductionSettings() {
                     <label>{t('Name')}<TextField.Root variant="surface" color="gray" value={r.name} onChange={(e) => set(r.key, { name: e.target.value })} placeholder={t('Sports (production)')} /></label>
                     <label className="wide">{t('URL to check')}<TextField.Root variant="surface" color="gray" value={r.url} onChange={(e) => set(r.key, { url: e.target.value })} placeholder="https://sports.example.com/health" inputMode="url" /></label>
                     <label>{t('Slow above (ms)')}<TextField.Root variant="surface" color="gray" type="number" min={100} max={30000} value={r.latencyWarnMs} onChange={(e) => set(r.key, { latencyWarnMs: Number(e.target.value) })} /></label>
+                    <label className="wide"><span><Checkbox checked={!!r.probe} onChange={(e) => set(r.key, { probe: e.target.checked ? { expectBody: 'ready', expectType: 'text/plain', everyMin: 5, alertAfter: 2 } : null })} /> {t('Host-ready probe: the body must be exactly what is expected, redirects are not followed')}</span></label>
+                    {r.probe && (
+                      <>
+                        <label>{t('Expected body')}<TextField.Root variant="surface" color="gray" value={r.probe.expectBody || ''} onChange={(e) => setProbe(r, { expectBody: e.target.value })} placeholder="ready" /></label>
+                        <label>{t('Content type')}<TextField.Root variant="surface" color="gray" value={r.probe.expectType || ''} onChange={(e) => setProbe(r, { expectType: e.target.value })} placeholder="text/plain" /></label>
+                        <label>{t('Check every (minutes)')}<TextField.Root variant="surface" color="gray" type="number" min={1} max={60} value={r.probe.everyMin ?? 5} onChange={(e) => setProbe(r, { everyMin: Number(e.target.value) })} /></label>
+                        <label>{t('Alert after (failures in a row)')}<TextField.Root variant="surface" color="gray" type="number" min={1} max={10} value={r.probe.alertAfter ?? 2} onChange={(e) => setProbe(r, { alertAfter: Number(e.target.value) })} /></label>
+                        <label>{t('Which app answers: path')}<TextField.Root variant="surface" color="gray" value={r.probe.servedBy?.path || ''} onChange={(e) => setServedBy(r, { path: e.target.value })} placeholder="/Account/Login" /></label>
+                        <label>{t('Header')}<TextField.Root variant="surface" color="gray" value={r.probe.servedBy?.header || ''} onChange={(e) => setServedBy(r, { header: e.target.value })} placeholder="X-Served-By" /></label>
+                        <label>{t('Header value')}<TextField.Root variant="surface" color="gray" value={r.probe.servedBy?.value || ''} onChange={(e) => setServedBy(r, { value: e.target.value })} placeholder="net10-host" /></label>
+                        <label className="wide">{t('When it fires (shown in the alert)')}<TextField.Root variant="surface" color="gray" value={r.probe.note || ''} onChange={(e) => setProbe(r, { note: e.target.value })} placeholder="1) az webapp restart -g ISM-WEBAPPS -n {site}  2) wait 2-4 min, check again  3) still failing: Kudu D:\home\LogFiles\net10host" /></label>
+                      </>
+                    )}
                     <label className="wide">{t('Deploys come from')}
                       <Select className="input" value={linkValue(r.link)} onChange={(e) => { const l = linkOptions.find((o) => o.value === e.target.value)?.link; set(r.key, { link: l ? { ...l, ...(r.link?.branch ? { branch: r.link.branch } : {}), ...(r.link?.devBranch ? { devBranch: r.link.devBranch } : {}) } : null, projectId: l ? l.projectId : r.projectId }); }}>
                         <option value="">{t('Not linked')}</option>

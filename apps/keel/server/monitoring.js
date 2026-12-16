@@ -21,6 +21,7 @@ import {
   TOTALS_EVERY_HOURS, TOTALS_SEASONS, TOTALS_TIMEOUT_MS, asEnvelope, demoHealth, demoTotals, failingText, historyPoint,
   isDemoPlatform, platformInfo, readCatalogue, readTotals,
 } from './platform.js';
+import { PROBE_TIMEOUT_MS, cleanProbe, judgeProbe, judgeServedBy, probeDue, readCapped } from './domain/probe.js';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -76,7 +77,41 @@ export async function assertPublicUrl(raw) {
 }
 
 // ------------------------------------------------------------ checks
+/**
+ * A host-ready probe: anonymous GET, no redirects, 30s, judged on the exact body (and, when set,
+ * on a header of a second URL that says which app answered).
+ */
+async function probeCheck(m) {
+  const started = Date.now();
+  const at = () => new Date().toISOString();
+  const ask = async (url) => {
+    await assertPublicUrl(url); // re-checked every time: DNS can change
+    return fetch(url, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: { 'User-Agent': 'Keel-Monitor/1.0', Accept: '*/*' },
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+  };
+  try {
+    const res = await ask(m.url);
+    const body = res.status === 200 ? await readCapped(res) : (res.body?.cancel().catch(() => {}), '');
+    const ms = Date.now() - started;
+    let error = judgeProbe(m.probe, { status: res.status, body, contentType: res.headers.get('content-type') });
+    if (!error && m.probe.servedBy) {
+      const second = await ask(new URL(m.probe.servedBy.path, m.url).href);
+      second.body?.cancel().catch(() => {});
+      error = judgeServedBy(m.probe.servedBy, { status: second.status, header: second.headers.get(m.probe.servedBy.header) });
+    }
+    return { at: at(), ok: !error, status: res.status, ms, error };
+  } catch (err) {
+    const timeout = err.name === 'TimeoutError' || err.name === 'AbortError';
+    return { at: at(), ok: false, status: null, ms: Date.now() - started, error: timeout ? `No response within ${PROBE_TIMEOUT_MS / 1000}s` : err.message };
+  }
+}
+
 async function httpCheck(m) {
+  if (m.probe) return probeCheck(m);
   const started = Date.now();
   try {
     await assertPublicUrl(m.url); // re-checked every time: DNS can change
@@ -271,7 +306,10 @@ export function createMonitoring({ dataDir = config.dataDir, mock = config.mock 
 
   /** Results computed first, then merged into a freshly read history file. */
   async function checkAll(list) {
-    const results = await Promise.all(list.filter((m) => m.url).map(async (m) => [m.id, mock && m.demo ? demoCheck(m) : await httpCheck(m)]));
+    // A probe asks every few minutes, not every minute: the timer ticks each minute and skips those not due.
+    const lastAt = (id) => history.get()[id]?.checks?.at(-1)?.at;
+    const due = list.filter((m) => m.url && !(m.probe && !(mock && m.demo) && !probeDue(m.probe, lastAt(m.id))));
+    const results = await Promise.all(due.map(async (m) => [m.id, mock && m.demo ? demoCheck(m) : await httpCheck(m)]));
     history.update((all) => {
       for (const [id, r] of results) {
         const s = entry(all, id);
@@ -465,7 +503,7 @@ export function createMonitoring({ dataDir = config.dataDir, mock = config.mock 
   /** Monitor definitions without secrets (for Settings). */
   const publicConfig = (m) => ({
     id: m.id, name: m.name, url: m.url || '', appInsightsAppId: m.appInsightsAppId || '', hasApiKey: !!m.apiKey || !!(mock && m.demo && m.appInsightsAppId),
-    link: m.link || null, projectId: m.link?.projectId || m.projectId || null, latencyWarnMs: m.latencyWarnMs || 2000,
+    link: m.link || null, projectId: m.link?.projectId || m.projectId || null, latencyWarnMs: m.latencyWarnMs || 2000, probe: m.probe || null,
     hasTotalsKey: !!m.totalsKey || !!(mock && isDemoPlatform(m.demo)), totalsEvery: m.totalsEvery || 24, totalsSeason: m.totalsSeason || 'current',
   });
 
@@ -529,11 +567,14 @@ export function createMonitoring({ dataDir = config.dataDir, mock = config.mock 
             ...(devBranch ? { devBranch } : {}),
           }
           : null;
+        const probe = cleanProbe(raw.probe, name);
+        if (probe && !url) throw Object.assign(new Error(`"${name}": the probe needs the URL it asks, like https://site.azurewebsites.net/__host/ready`), { status: 400 });
         // The project it belongs to: the one that deploys it, else the one picked; none means everyone's.
         const projectId = link?.projectId || (typeof raw.projectId === 'string' && raw.projectId.trim() ? raw.projectId.trim().slice(0, 64) : null);
         next.push({
           id: old?.id || crypto.randomUUID(), name, url, appInsightsAppId: appId, apiKey, link, projectId, totalsKey, totalsEvery, totalsSeason,
           latencyWarnMs: Math.min(30_000, Math.max(100, Number(raw.latencyWarnMs) || 2000)),
+          ...(probe ? { probe } : {}),
           ...(old?.demo ? { demo: old.demo } : {}),
         });
       }
@@ -557,9 +598,9 @@ export function createMonitoring({ dataDir = config.dataDir, mock = config.mock 
     },
 
     /** Try a URL (and Application Insights credentials) without saving. */
-    async test({ url, appInsightsAppId, apiKey, id }) {
+    async test({ url, appInsightsAppId, apiKey, id, probe }) {
       const out = {};
-      if (url) out.http = mock ? demoCheck({ demo: 'healthy' }) : await httpCheck({ url: (await assertPublicUrl(url)).href });
+      if (url) out.http = mock ? demoCheck({ demo: 'healthy' }) : await httpCheck({ url: (await assertPublicUrl(url)).href, probe: cleanProbe(probe) });
       if (appInsightsAppId) {
         const key = apiKey?.trim() || keyOf(sync().find((m) => m.id === id) || {}) || null;
         if (mock) out.ai = { ok: true, total: 1800 };
