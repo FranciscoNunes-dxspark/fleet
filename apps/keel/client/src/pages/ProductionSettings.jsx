@@ -170,6 +170,7 @@ export default function ProductionSettings() {
                         <label>{t('Which app answers: path')}<TextField.Root variant="surface" color="gray" value={r.probe.servedBy?.path || ''} onChange={(e) => setServedBy(r, { path: e.target.value })} placeholder="/Account/Login" /></label>
                         <label>{t('Header')}<TextField.Root variant="surface" color="gray" value={r.probe.servedBy?.header || ''} onChange={(e) => setServedBy(r, { header: e.target.value })} placeholder="X-Served-By" /></label>
                         <label>{t('Header value')}<TextField.Root variant="surface" color="gray" value={r.probe.servedBy?.value || ''} onChange={(e) => setServedBy(r, { value: e.target.value })} placeholder="net10-host" /></label>
+                        <label className="wide">{t('When it fires (shown in the alert)')}<TextField.Root variant="surface" color="gray" value={r.probe.note || ''} onChange={(e) => setProbe(r, { note: e.target.value })} placeholder="1) az webapp restart -g ISM-WEBAPPS -n {site}  2) wait 2-4 min, check again  3) still failing: Kudu D:\home\LogFiles\net10host" /></label>
                       </>
                     )}
                     <label className="wide">{t('Deploys come from')}

@@ -25,10 +25,13 @@ export function cleanProbe(raw, name = 'This monitor') {
     }
     servedBy = { path, header: header.toLowerCase(), value };
   }
+  // What whoever gets the alert does about it; {site} is the first part of the monitor's host name.
+  const note = typeof raw.note === 'string' ? raw.note.trim() : '';
+  if (note.length > 1000) throw bad('the note is too long (1000 characters at most)');
   const every = Number(raw.everyMin);
   const alertAfter = Number(raw.alertAfter);
   return {
-    expectBody, ...(expectType ? { expectType } : {}), ...(servedBy ? { servedBy } : {}),
+    expectBody, ...(expectType ? { expectType } : {}), ...(servedBy ? { servedBy } : {}), ...(note ? { note } : {}),
     everyMin: Number.isFinite(every) ? Math.min(60, Math.max(1, Math.round(every))) : PROBE_EVERY_MIN,
     alertAfter: Number.isFinite(alertAfter) ? Math.min(10, Math.max(1, Math.round(alertAfter))) : PROBE_ALERT_AFTER,
   };
@@ -54,6 +57,14 @@ export function judgeServedBy(servedBy, { status, header }) {
   if (header == null) return `${servedBy.path} (HTTP ${status}) sent no ${servedBy.header} header`;
   if (header !== servedBy.value) return `${servedBy.header} is ${header}, not ${servedBy.value}`;
   return null;
+}
+
+/** The probe's note for one monitor, with {site} filled in from its URL; '' when it has none. */
+export function noteFor(probe, url) {
+  if (!probe?.note) return '';
+  let site = '';
+  try { site = new URL(url).hostname.split('.')[0]; } catch { /* no URL: leave {site} empty */ }
+  return probe.note.replaceAll('{site}', site).replace(/\s*\n\s*/g, ' ');
 }
 
 /** Is a probe monitor due again? Its checks are `everyMin` apart, not every minute (a minute's slack for the timer). */

@@ -71,3 +71,11 @@ test('the real probe: 200 with the fallback page fails, ready passes, a redirect
   mode = 'redirect';
   assert.match((await monitoring.test(body)).http.error, /redirected \(not followed\)/);
 });
+
+test('the note rides on the down alert, with {site} from the host name', () => {
+  const withNote = cleanProbe({ expectBody: 'ready', note: 'az webapp restart -g ISM-WEBAPPS -n {site}\nthen wait 3 min' });
+  const m = { url: 'https://petroism.azurewebsites.net/__host/ready', probe: withNote, latencyWarnMs: 2000, consecutiveFailures: 2, downSince: new Date().toISOString(), last: { ok: false, ms: 1, error: 'HTTP 503', at: new Date().toISOString() } };
+  assert.match(evaluateMonitor(m).issues[0].text, /HTTP 503\. When it fires: az webapp restart -g ISM-WEBAPPS -n petroism then wait 3 min$/);
+  assert.doesNotMatch(evaluateMonitor({ ...m, probe }).issues[0].text, /When it fires/);
+  assert.throws(() => cleanProbe({ expectBody: 'ready', note: 'x'.repeat(1001) }), /too long/);
+});

@@ -162,6 +162,7 @@ export default {
   'Which app answers: path': 'Que aplicação responde: caminho',
   'Header': 'Cabeçalho',
   'Header value': 'Valor do cabeçalho',
+  'When it fires (shown in the alert)': 'Quando dispara (mostrado no alerta)',
   'Testing…': 'A testar…',
   'Test': 'Testar',
   'Remove monitor': 'Remover monitor',
