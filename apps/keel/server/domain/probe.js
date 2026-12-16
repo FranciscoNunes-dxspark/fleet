@@ -1,9 +1,10 @@
-// The "host ready" probe: a monitor that asks one anonymous URL for an exact answer instead of
-// trusting a status. A host that has fallen back to an older app can still answer 200 with a
+// The "host ready" probe: a second check on a monitor, beside its health check, that asks one
+// anonymous path for an exact answer instead of trusting a status. A host that has fallen back to an older app can still answer 200 with a
 // not-found page, so the body is what decides, and a redirect is never followed.
 export const PROBE_TIMEOUT_MS = 30_000;
 export const PROBE_EVERY_MIN = 5;
 export const PROBE_ALERT_AFTER = 2;
+export const PROBE_PATH = '/__host/ready';
 const BODY_CAP = 4096; // the exact answer is a few bytes; anything longer already fails
 
 /** The probe a monitor may carry, cleaned: null when it has none. Throws a 400 for what can't be right. */
@@ -13,6 +14,8 @@ export function cleanProbe(raw, name = 'This monitor') {
   const expectBody = typeof raw.expectBody === 'string' ? raw.expectBody : '';
   if (!expectBody) throw bad('the probe needs the exact body the host answers with, like ready');
   if (expectBody.length > 200) throw bad('the expected body is too long');
+  const path = String(raw.path || PROBE_PATH).trim();
+  if (!path.startsWith('/') || path.startsWith('//')) throw bad('the probe path starts with /, like /__host/ready');
   const expectType = typeof raw.expectType === 'string' ? raw.expectType.trim().toLowerCase().slice(0, 100) : '';
   let servedBy = null;
   const s = raw.servedBy;
@@ -31,7 +34,7 @@ export function cleanProbe(raw, name = 'This monitor') {
   const every = Number(raw.everyMin);
   const alertAfter = Number(raw.alertAfter);
   return {
-    expectBody, ...(expectType ? { expectType } : {}), ...(servedBy ? { servedBy } : {}), ...(note ? { note } : {}),
+    path, expectBody, ...(expectType ? { expectType } : {}), ...(servedBy ? { servedBy } : {}), ...(note ? { note } : {}),
     everyMin: Number.isFinite(every) ? Math.min(60, Math.max(1, Math.round(every))) : PROBE_EVERY_MIN,
     alertAfter: Number.isFinite(alertAfter) ? Math.min(10, Math.max(1, Math.round(alertAfter))) : PROBE_ALERT_AFTER,
   };
@@ -67,7 +70,10 @@ export function noteFor(probe, url) {
   return probe.note.replaceAll('{site}', site).replace(/\s*\n\s*/g, ' ');
 }
 
-/** Is a probe monitor due again? Its checks are `everyMin` apart, not every minute (a minute's slack for the timer). */
+/** The probe's address on a monitor's site, and the second signal's. */
+export const probeUrl = (probe, url) => new URL(probe.path, url).href;
+
+/** Is a probe due again? Its checks are `everyMin` apart, not every minute (a little slack for the timer). */
 export function probeDue(probe, lastAt, now = Date.now()) {
   if (!probe || !lastAt) return true;
   return now - Date.parse(lastAt) >= probe.everyMin * 60_000 - 15_000;

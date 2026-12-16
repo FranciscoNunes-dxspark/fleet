@@ -177,11 +177,10 @@ export function evaluateMonitor(m, markers = [], now = Date.now(), running = nul
     // counts after 3 polls in a row, as the platform contract asks.
     const envelope = last.platform?.status || null;
     const platformSite = !!m.platform;
-    const downAfter = m.probe?.alertAfter ?? (platformSite ? 3 : 2);
+    const downAfter = platformSite ? 3 : 2;
     const reason = last.error || 'no response';
     if (envelope === 'down' || (!last.ok && m.consecutiveFailures >= downAfter)) {
-      const note = noteFor(m.probe, m.url);
-      issues.push({ code: 'down', severity: 'high', text: `Down for ${ago(now - Date.parse(m.downSince || last.at))}: ${reason}${note ? `. When it fires: ${note}` : ''}` });
+      issues.push({ code: 'down', severity: 'high', text: `Down for ${ago(now - Date.parse(m.downSince || last.at))}: ${reason}` });
     } else if (!last.ok) {
       issues.push({ code: 'check-failed', severity: platformSite ? 'low' : 'medium', text: `Last check failed: ${reason}` });
     } else if (envelope === 'degraded') {
@@ -191,6 +190,21 @@ export function evaluateMonitor(m, markers = [], now = Date.now(), running = nul
       issues.push({ code: 'slow', severity: 'medium', text: `Slow: ${(last.ms / 1000).toFixed(1)}s (limit ${(m.latencyWarnMs / 1000).toFixed(1)}s)` });
     }
   }
+
+  // The host-ready probe is a signal of its own, every few minutes: failing alert-after times in a row is down,
+  // fewer is a warning. When the health check already says down, that is the alert and the probe adds its reason.
+  const probe = m.probe;
+  if (probe && m.probeLast && !m.probeLast.ok) {
+    const down = (m.probeFailures || 0) >= probe.alertAfter;
+    const health = issues.find((i) => i.code === 'down');
+    if (health && down) health.text += `. Ready probe: ${m.probeLast.error}`;
+    else if (down) issues.push({ code: 'down', severity: 'high', text: `Not ready for ${ago(now - Date.parse(m.probeDownSince || m.probeLast.at))}: ${m.probeLast.error}` });
+    else if (!health) issues.push({ code: 'check-failed', severity: 'medium', text: `Ready probe failed: ${m.probeLast.error}` });
+  }
+  // The note says what to do about an outage, so it rides on the down alert, whichever check raised it.
+  const note = noteFor(probe, m.url);
+  const alert = issues.find((i) => i.code === 'down');
+  if (note && alert) alert.text += `. When it fires: ${note}`;
 
   const ai = m.ai;
   if (ai && ai.total >= 50 && ai.failRate >= 0.05) {
