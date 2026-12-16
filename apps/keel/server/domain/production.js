@@ -176,7 +176,7 @@ export function evaluateMonitor(m, markers = [], now = Date.now(), running = nul
     // counts after 3 polls in a row, as the platform contract asks.
     const envelope = last.platform?.status || null;
     const platformSite = !!m.platform;
-    const downAfter = platformSite ? 3 : 2;
+    const downAfter = m.probe?.alertAfter ?? (platformSite ? 3 : 2);
     const reason = last.error || 'no response';
     if (envelope === 'down' || (!last.ok && m.consecutiveFailures >= downAfter)) {
       issues.push({ code: 'down', severity: 'high', text: `Down for ${ago(now - Date.parse(m.downSince || last.at))}: ${reason}` });
