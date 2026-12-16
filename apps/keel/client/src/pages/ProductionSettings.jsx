@@ -149,6 +149,7 @@ export default function ProductionSettings() {
                 <p className="small monitor-test">
                   {result.error && <span className="text-bad">{result.error}</span>}
                   {result.http && <span className={result.http.ok ? 'text-ok' : 'text-bad'}>{result.http.ok ? t('URL: OK, HTTP {status} in {ms}ms', { status: result.http.status, ms: result.http.ms }) : t('URL: {error}', { error: tx(result.http.error) })}</span>}
+                  {result.probe && <> · <span className={result.probe.ok ? 'text-ok' : 'text-bad'}>{result.probe.ok ? t('Probe: OK in {ms}ms', { ms: result.probe.ms }) : t('Probe: {error}', { error: tx(result.probe.error) })}</span></>}
                   {result.http && result.ai && ' · '}
                   {result.ai && <span className={result.ai.ok ? 'text-ok' : 'text-bad'}>{result.ai.ok ? t('Application Insights: OK ({n} requests in the last hour)', { n: result.ai.total }) : `Application Insights: ${tx(result.ai.error)}`}</span>}
                 </p>
@@ -160,9 +161,10 @@ export default function ProductionSettings() {
                     <label>{t('Name')}<TextField.Root variant="surface" color="gray" value={r.name} onChange={(e) => set(r.key, { name: e.target.value })} placeholder={t('Sports (production)')} /></label>
                     <label className="wide">{t('URL to check')}<TextField.Root variant="surface" color="gray" value={r.url} onChange={(e) => set(r.key, { url: e.target.value })} placeholder="https://sports.example.com/health" inputMode="url" /></label>
                     <label>{t('Slow above (ms)')}<TextField.Root variant="surface" color="gray" type="number" min={100} max={30000} value={r.latencyWarnMs} onChange={(e) => set(r.key, { latencyWarnMs: Number(e.target.value) })} /></label>
-                    <label className="wide"><span><Checkbox checked={!!r.probe} onChange={(e) => set(r.key, { probe: e.target.checked ? { expectBody: 'ready', expectType: 'text/plain', everyMin: 5, alertAfter: 2 } : null })} /> {t('Host-ready probe: the body must be exactly what is expected, redirects are not followed')}</span></label>
+                    <label className="wide"><span><Checkbox checked={!!r.probe} onChange={(e) => set(r.key, { probe: e.target.checked ? { path: '/__host/ready', expectBody: 'ready', expectType: 'text/plain', everyMin: 5, alertAfter: 2 } : null })} /> {t('Also run a host-ready probe: its own path, the body must be exactly what is expected, redirects are not followed')}</span></label>
                     {r.probe && (
                       <>
+                        <label>{t('Probe path')}<TextField.Root variant="surface" color="gray" value={r.probe.path || ''} onChange={(e) => setProbe(r, { path: e.target.value })} placeholder="/__host/ready" /></label>
                         <label>{t('Expected body')}<TextField.Root variant="surface" color="gray" value={r.probe.expectBody || ''} onChange={(e) => setProbe(r, { expectBody: e.target.value })} placeholder="ready" /></label>
                         <label>{t('Content type')}<TextField.Root variant="surface" color="gray" value={r.probe.expectType || ''} onChange={(e) => setProbe(r, { expectType: e.target.value })} placeholder="text/plain" /></label>
                         <label>{t('Check every (minutes)')}<TextField.Root variant="surface" color="gray" type="number" min={1} max={60} value={r.probe.everyMin ?? 5} onChange={(e) => setProbe(r, { everyMin: Number(e.target.value) })} /></label>

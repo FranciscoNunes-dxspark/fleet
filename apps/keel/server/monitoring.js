@@ -21,7 +21,7 @@ import {
   TOTALS_EVERY_HOURS, TOTALS_SEASONS, TOTALS_TIMEOUT_MS, asEnvelope, demoHealth, demoTotals, failingText, historyPoint,
   isDemoPlatform, platformInfo, readCatalogue, readTotals,
 } from './platform.js';
-import { PROBE_TIMEOUT_MS, cleanProbe, judgeProbe, judgeServedBy, probeDue, readCapped } from './domain/probe.js';
+import { PROBE_TIMEOUT_MS, cleanProbe, judgeProbe, judgeServedBy, probeDue, probeUrl, readCapped } from './domain/probe.js';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -78,8 +78,8 @@ export async function assertPublicUrl(raw) {
 
 // ------------------------------------------------------------ checks
 /**
- * A host-ready probe: anonymous GET, no redirects, 30s, judged on the exact body (and, when set,
- * on a header of a second URL that says which app answered).
+ * A monitor's host-ready probe, beside its health check: anonymous GET of the probe's path, no redirects,
+ * 30s, judged on the exact body (and, when set, on a header of a second path that says which app answered).
  */
 async function probeCheck(m) {
   const started = Date.now();
@@ -94,7 +94,7 @@ async function probeCheck(m) {
     });
   };
   try {
-    const res = await ask(m.url);
+    const res = await ask(probeUrl(m.probe, m.url));
     const body = res.status === 200 ? await readCapped(res) : (res.body?.cancel().catch(() => {}), '');
     const ms = Date.now() - started;
     let error = judgeProbe(m.probe, { status: res.status, body, contentType: res.headers.get('content-type') });
@@ -111,7 +111,6 @@ async function probeCheck(m) {
 }
 
 async function httpCheck(m) {
-  if (m.probe) return probeCheck(m);
   const started = Date.now();
   try {
     await assertPublicUrl(m.url); // re-checked every time: DNS can change
@@ -274,6 +273,18 @@ function demoAi(m) {
 }
 
 // ------------------------------------------------------------ the runner
+/** What a monitor's probe last said and how long it has been failing: its own checks, 5 minutes apart. */
+function probeState(checks) {
+  const last = checks.at(-1) || null;
+  let failures = 0;
+  for (let i = checks.length - 1; i >= 0 && !checks[i].ok; i--) failures++;
+  return {
+    probeLast: last,
+    probeFailures: failures,
+    probeDownSince: last && !last.ok ? checks[checks.length - failures].at : null,
+  };
+}
+
 export function createMonitoring({ dataDir = config.dataDir, mock = config.mock } = {}) {
   const suffix = mock ? '.mock' : '';
   // Definitions, history and the runner lock are files in the data folder,
@@ -306,13 +317,21 @@ export function createMonitoring({ dataDir = config.dataDir, mock = config.mock 
 
   /** Results computed first, then merged into a freshly read history file. */
   async function checkAll(list) {
-    // A probe asks every few minutes, not every minute: the timer ticks each minute and skips those not due.
-    const lastAt = (id) => history.get()[id]?.checks?.at(-1)?.at;
-    const due = list.filter((m) => m.url && !(m.probe && !(mock && m.demo) && !probeDue(m.probe, lastAt(m.id))));
-    const results = await Promise.all(due.map(async (m) => [m.id, mock && m.demo ? demoCheck(m) : await httpCheck(m)]));
+    // The health check asks every minute. A probe asks every few minutes: the timer ticks each minute and skips it until due.
+    const lastProbeAt = (id) => history.get()[id]?.probe?.checks?.at(-1)?.at;
+    const results = await Promise.all(list.filter((m) => m.url).map(async (m) => {
+      const demo = mock && m.demo;
+      const probing = m.probe && !demo && probeDue(m.probe, lastProbeAt(m.id));
+      const [check, probe] = await Promise.all([demo ? demoCheck(m) : httpCheck(m), probing ? probeCheck(m) : null]);
+      return [m.id, check, probe];
+    }));
     history.update((all) => {
-      for (const [id, r] of results) {
+      for (const [id, r, probe] of results) {
         const s = entry(all, id);
+        if (probe) {
+          s.probe = { checks: [...(s.probe?.checks || []), probe] };
+          while (s.probe.checks.length && Date.parse(s.probe.checks[0].at) < Date.now() - KEEP) s.probe.checks.shift();
+        }
         const m = list.find((x) => x.id === id);
         // Demo: back-fill 24h so charts have something to show.
         if (mock && m.demo && !s.checks.length) for (let t = Date.now() - KEEP; t < Date.now(); t += 5 * MIN) s.checks.push(demoCheck(m, t));
@@ -600,7 +619,11 @@ export function createMonitoring({ dataDir = config.dataDir, mock = config.mock 
     /** Try a URL (and Application Insights credentials) without saving. */
     async test({ url, appInsightsAppId, apiKey, id, probe }) {
       const out = {};
-      if (url) out.http = mock ? demoCheck({ demo: 'healthy' }) : await httpCheck({ url: (await assertPublicUrl(url)).href, probe: cleanProbe(probe) });
+      if (url) {
+        out.http = mock ? demoCheck({ demo: 'healthy' }) : await httpCheck({ url: (await assertPublicUrl(url)).href });
+        const clean = cleanProbe(probe);
+        if (clean) out.probe = mock ? demoCheck({ demo: 'healthy' }) : await probeCheck({ url: (await assertPublicUrl(url)).href, probe: clean });
+      }
       if (appInsightsAppId) {
         const key = apiKey?.trim() || keyOf(sync().find((m) => m.id === id) || {}) || null;
         if (mock) out.ai = { ok: true, total: 1800 };
@@ -715,6 +738,7 @@ export function createMonitoring({ dataDir = config.dataDir, mock = config.mock 
           ai: s.ai?.format === AI_FORMAT ? s.ai : null,
           aiError: s.aiError,
           platform: s.platform || null,
+          ...probeState(s.probe?.checks || []),
           totalsError: hasTotals(m) ? totalsStore.get()[m.id]?.lastError || null : null,
         };
       });
